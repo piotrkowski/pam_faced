@@ -1,10 +1,10 @@
 # pam_faced
 
 <p>
-  <a href="assets/scan-light.png"><img align="right" width="72" alt="Play face recognition animation" title="Play face recognition animation" src="assets/previews/scan-light.png#gh-light-mode-only"></a>
-  <a href="assets/scan-dark.png"><img align="right" width="72" alt="Play face recognition animation" title="Play face recognition animation" src="assets/previews/scan-dark.png#gh-dark-mode-only"></a>
-  <a href="assets/noctalia-light.png"><img align="right" width="52" alt="Play Noctalia face scan animation" title="Play Noctalia face scan animation" src="assets/previews/noctalia-light.png#gh-light-mode-only"></a>
-  <a href="assets/noctalia-dark.png"><img align="right" width="52" alt="Play Noctalia face scan animation" title="Play Noctalia face scan animation" src="assets/previews/noctalia-dark.png#gh-dark-mode-only"></a>
+  <a href="assets/scan-light.png#gh-light-mode-only"><img align="right" width="44" alt="Play face recognition animation" title="Play face recognition animation" src="assets/previews/scan-light.png"></a>
+  <a href="assets/scan-dark.png#gh-dark-mode-only"><img align="right" width="44" alt="Play face recognition animation" title="Play face recognition animation" src="assets/previews/scan-dark.png"></a>
+  <a href="assets/noctalia-light.png#gh-light-mode-only"><img align="right" width="32" alt="Play Noctalia face scan animation" title="Play Noctalia face scan animation" src="assets/previews/noctalia-light.png"></a>
+  <a href="assets/noctalia-dark.png#gh-dark-mode-only"><img align="right" width="32" alt="Play Noctalia face scan animation" title="Play Noctalia face scan animation" src="assets/previews/noctalia-dark.png"></a>
   An experimental Rust PAM module that adds face recognition to Linux screen lockers.
 </p>
 
