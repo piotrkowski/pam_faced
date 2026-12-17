@@ -59,11 +59,10 @@ fn request(stream: &mut UnixStream) -> Result<Request> {
         ensure!(n > 0, "missing request");
         used += n;
         if bytes[..used].contains(&b'\n') {
-            ensure!(
-                bytes[used - 1] == b'\n' && bytes[0] == b'{',
-                "invalid request"
-            );
-            let r: Request = serde_json::from_slice(&bytes[..used])?;
+            let frame = &bytes[..used];
+            let complete = frame.ends_with(b"\n") && frame[0] == b'{';
+            ensure!(complete, "invalid request");
+            let r: Request = serde_json::from_slice(frame)?;
             ensure!((1..=10_000).contains(&r.timeout_ms), "invalid timeout");
             return Ok(r);
         }
@@ -75,7 +74,7 @@ fn send(stream: &mut UnixStream, event: &str) -> Result<()> {
     Ok(())
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Template {
     user: String,
@@ -131,6 +130,7 @@ struct Sample {
     vector: Vec<f32>,
 }
 enum Observation {
+    Unlit,
     Missing,
     Multiple,
     Face(Sample),
@@ -156,7 +156,8 @@ fn scan(
     mut next: impl FnMut(Duration) -> Result<Observation>,
 ) -> Result<bool> {
     let enrolling = matches!(op, Op::Enroll | Op::Replace);
-    let mut hits = 0;
+    let mut previous = None;
+    let mut skipped = false;
     let mut attempts = 0;
     let mut last = None;
     let mut side = 0.;
@@ -178,8 +179,12 @@ fn scan(
                 }
                 return Ok(false);
             }
-            Observation::Missing => {
-                hits = 0;
+            Observation::Unlit if !skipped => {
+                skipped = true;
+                continue;
+            }
+            Observation::Missing | Observation::Unlit => {
+                previous = None;
                 continue;
             }
             Observation::Face(sample) => sample,
@@ -224,18 +229,16 @@ fn scan(
             send(stream, "face")?;
         }
         attempts += 1;
-        hits = if template.matches(&sample) {
-            hits + 1
-        } else {
-            0
-        };
-        if hits >= 2 {
+        skipped = false;
+        let matched = template.matches(&sample);
+        if matched && previous.is_some_and(|t: Instant| t.elapsed() < Duration::from_millis(250)) {
             ensure!(connected(stream) && Instant::now() < deadline, "cancelled");
             if enrolling {
                 template.save(path)?;
             }
             return Ok(true);
         }
+        previous = matched.then(Instant::now);
         if attempts >= 5 {
             return Ok(false);
         }
@@ -266,14 +269,12 @@ fn serve(
     }
     let (template, timeout) = if matches!(r.op, Op::Enroll | Op::Replace) {
         if path.try_exists()? != (r.op == Op::Replace) {
-            send(
-                stream,
-                if r.op == Op::Enroll {
-                    "exists"
-                } else {
-                    "absent"
-                },
-            )?;
+            let event = if r.op == Op::Enroll {
+                "exists"
+            } else {
+                "absent"
+            };
+            send(stream, event)?;
             return Ok(false);
         }
         (
@@ -308,16 +309,12 @@ fn serve(
 }
 
 fn main() -> Result<()> {
-    ensure!(
-        !Uid::effective().is_root(),
-        "run as the dedicated faced user"
-    );
-    let [device, models]: [String; 2] = env::args()
-        .skip(1)
-        .collect::<Vec<_>>()
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("usage: faced DEVICE MODEL_DIR"))?;
-    let engine = camera::load(Path::new(&models))?;
+    ensure!(!Uid::effective().is_root(), "run as the faced user");
+    let args: Vec<_> = env::args().skip(1).collect();
+    let [device, models] = args.as_slice() else {
+        bail!("usage: faced DEVICE MODEL_DIR")
+    };
+    let engine = camera::load(Path::new(models))?;
     let listener = UnixListener::bind(SOCKET)?;
     fs::set_permissions(SOCKET, fs::Permissions::from_mode(0o666))?;
     let mut limits = HashMap::new();
@@ -325,7 +322,7 @@ fn main() -> Result<()> {
         let mut stream = stream?;
         stream.set_write_timeout(Some(Duration::from_secs(1)))?;
         let start = Instant::now();
-        let ok = serve(&mut stream, &engine, &device, &mut limits).unwrap_or(false);
+        let ok = serve(&mut stream, &engine, device, &mut limits).unwrap_or(false);
         let _ = writeln!(
             stream,
             "{{\"ev\":\"result\",\"ok\":{ok},\"ms\":{}}}",

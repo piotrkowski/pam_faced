@@ -72,6 +72,7 @@ pub fn next(
         meta.bytesused == 640 * 360 && frame.len() >= 640 * 360,
         "incomplete camera frame"
     );
+    let frame = &frame[..meta.bytesused as usize];
     let mut image = BgrImage::new(640, 360);
     for (out, &pixel) in image.data.as_chunks_mut::<3>().0.iter_mut().zip(frame) {
         out.fill(pixel);
@@ -80,7 +81,7 @@ pub fn next(
         Ok(face) => face,
         Err(e) if e.code == "MULTIPLE_FACES" => return Ok(Observation::Multiple),
         Err(e) if matches!(e.code, "NO_FACE" | "FACE_TOO_SMALL" | "FACE_BLURRY") => {
-            return Ok(Observation::Missing);
+            return Ok(missing(frame));
         }
         Err(e) => return Err(e.into()),
     };
@@ -91,10 +92,19 @@ pub fn next(
     let grey = face.aligned.to_gray();
     let mean = grey.iter().map(|&x| x as usize).sum::<usize>() / grey.len();
     if !(25..=230).contains(&mean) {
-        return Ok(Observation::Missing);
+        return Ok(missing(frame));
     }
     Ok(Observation::Face(Sample {
         turn,
         vector: engine.embed(&face)?,
     }))
+}
+
+pub fn missing(frame: &[u8]) -> Observation {
+    let sum = frame.iter().map(|&v| u64::from(v)).sum::<u64>();
+    if sum < 12 * frame.len() as u64 {
+        Observation::Unlit
+    } else {
+        Observation::Missing
+    }
 }

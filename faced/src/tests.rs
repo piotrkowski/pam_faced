@@ -82,9 +82,46 @@ fn protocol() -> Result<()> {
 }
 
 #[test]
-fn requires_two_consecutive_matches() -> Result<()> {
+fn requires_two_matching_observations() -> Result<()> {
     for (frames, expected) in [
         (vec![face(0, 0.), face(0, 0.)], true),
+        (
+            vec![face(0, 0.), camera::missing(&[11; 32]), face(0, 0.)],
+            true,
+        ),
+        (
+            vec![
+                face(0, 0.),
+                camera::missing(&[12; 32]),
+                face(0, 0.),
+                Observation::Multiple,
+            ],
+            false,
+        ),
+        (
+            vec![
+                face(0, 0.),
+                Observation::Unlit,
+                Observation::Unlit,
+                face(0, 0.),
+                Observation::Multiple,
+            ],
+            false,
+        ),
+        (
+            vec![
+                face(0, 0.),
+                Observation::Unlit,
+                face(1, 0.),
+                face(0, 0.),
+                Observation::Multiple,
+            ],
+            false,
+        ),
+        (
+            vec![face(0, 0.), Observation::Unlit, Observation::Multiple],
+            false,
+        ),
         (vec![face(0, 0.), Observation::Multiple], false),
         (
             vec![
@@ -172,7 +209,9 @@ fn enrollment_requires_both_sides_and_confirmation() -> Result<()> {
         Instant::now() + Duration::from_secs(10),
         |_| {
             assert!(!path.exists());
-            std::thread::sleep(Duration::from_millis(310));
+            if turns.len() > 1 {
+                std::thread::sleep(Duration::from_millis(310));
+            }
             Ok(face(0, turns.next().unwrap()))
         }
     )?);
@@ -192,5 +231,96 @@ fn enrollment_requires_both_sides_and_confirmation() -> Result<()> {
     assert!(!valid(&[0.; 128]));
     assert!(!valid(&[1.]));
     fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a consenting participant and an IR camera"]
+fn capture_match() -> Result<()> {
+    let path = env::var("FACED_TEST_DEVICE")?;
+    let start = Instant::now();
+    let engine = camera::load(Path::new(&env::var("FACED_MODEL_DIR")?))?;
+    eprintln!("load {:?}", start.elapsed());
+    let mut reference = template(0);
+    {
+        let mut camera = camera::open(&path)?;
+        let end = Instant::now() + Duration::from_secs(8);
+        let mut count = 0;
+        while reference.samples.len() < 6 && Instant::now() < end {
+            count += 1;
+            match camera::next(&engine, &mut camera, Duration::from_secs(2))? {
+                Observation::Multiple => bail!("multiple faces"),
+                Observation::Missing | Observation::Unlit => continue,
+                Observation::Face(sample) => {
+                    ensure!(valid(&sample.vector), "invalid vector");
+                    ensure!(
+                        reference.samples.iter().all(|v| similar(v, &sample.vector)),
+                        "inconsistent samples"
+                    );
+                    reference.samples.push(sample.vector);
+                }
+            }
+        }
+        eprintln!("reference {} / {count}", reference.samples.len());
+        ensure!(reference.samples.len() == 6, "insufficient samples");
+    }
+    let mut matched = 0;
+    for _ in 0..10 {
+        let (_client, mut server) = UnixStream::pair()?;
+        let start = Instant::now();
+        let mut camera = camera::open(&path)?;
+        let mut frames = 0;
+        let mut faces = 0;
+        let mut first = None;
+        let result = scan(
+            &mut server,
+            Op::Auth,
+            reference.clone(),
+            Path::new(""),
+            start + Duration::from_secs(1),
+            |timeout| {
+                let obs = camera::next(&engine, &mut camera, timeout)?;
+                first.get_or_insert(start.elapsed());
+                frames += 1;
+                faces += usize::from(matches!(obs, Observation::Face(_)));
+                Ok(obs)
+            },
+        );
+        drop(camera);
+        matched += usize::from(matches!(result, Ok(true)));
+        eprintln!(
+            "first {first:?}, total {:?}, faces {faces}/{frames}, result {result:?}",
+            start.elapsed()
+        );
+    }
+    ensure!(matched == 10, "{matched}/10 scans matched");
+    Ok(())
+}
+
+#[test]
+fn stale_match_does_not_count() -> Result<()> {
+    let (_client, mut server) = UnixStream::pair()?;
+    let mut frames = [
+        face(0, 0.),
+        Observation::Unlit,
+        face(0, 0.),
+        Observation::Multiple,
+    ]
+    .into_iter();
+    let ok = scan(
+        &mut server,
+        Op::Auth,
+        template(6),
+        Path::new(""),
+        Instant::now() + Duration::from_secs(2),
+        |_| {
+            let frame = frames.next().unwrap();
+            if matches!(frame, Observation::Unlit) {
+                std::thread::sleep(Duration::from_millis(260));
+            }
+            Ok(frame)
+        },
+    )?;
+    assert!(!ok);
     Ok(())
 }

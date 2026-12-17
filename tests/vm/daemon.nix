@@ -18,6 +18,8 @@ in {
       daemon.enable = true;
       daemon.device = "/dev/v4l/by-path/missing-video-index0";
     };
+    environment.systemPackages = [ pkgs.pamtester ];
+    security.pam.services.face-test.text = "auth required ${self.packages.${pkgs.stdenv.hostPlatform.system}.default}/lib/security/pam_faced.so timeout=1";
     virtualisation.memorySize = 1536;
   };
   testScript = ''
@@ -32,6 +34,8 @@ in {
     machine.fail(f"runuser -u alice -- cat {path}")
     machine.fail("runuser -u alice -- facectl remove alice")
     machine.fail("runuser -u alice -- faced-test")
+    machine.fail("runuser -u alice -- pamtester face-test alice authenticate")
+    machine.succeed("systemctl is-active faced.service")
     machine.fail("facectl enroll alice")
     machine.fail("facectl replace alice")
     machine.succeed(f"cmp ${template} {path}")

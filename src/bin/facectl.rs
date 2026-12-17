@@ -3,11 +3,10 @@ use nix::unistd::getuid;
 use std::{
     env,
     io::{self, BufRead, BufReader, Read, Write},
-    process::ExitCode,
     time::Duration,
 };
 
-fn main() -> io::Result<ExitCode> {
+fn main() -> io::Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     let [op, user] = args.as_slice() else {
         return Err(io::Error::other(
@@ -38,13 +37,10 @@ fn main() -> io::Result<ExitCode> {
             Some("exists") => "Already enrolled. Use replace to update the template.",
             Some("absent") => "No template. Use enroll first.",
             Some("result") if event["ok"] == true => {
-                let status = if op == "remove" {
-                    "Removed"
-                } else {
-                    "Enrolled"
-                };
+                let removed = op == "remove";
+                let status = if removed { "Removed" } else { "Enrolled" };
                 println!("{status}");
-                return Ok(ExitCode::SUCCESS);
+                return Ok(());
             }
             Some("result") => {
                 return Err(io::Error::other("Operation failed or no valid template"));
