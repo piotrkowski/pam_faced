@@ -1,12 +1,12 @@
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/noctalia-dark.png">
-    <img align="middle" width="50" alt="Noctalia face scan" src="assets/noctalia-light.png">
+    <img align="absmiddle" width="42" alt="Noctalia face scan" src="assets/noctalia-light.png">
   </picture>
   pam_faced
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/scan-dark.png">
-    <img align="middle" width="68" alt="Face recognition" src="assets/scan-light.png">
+    <img align="absmiddle" width="56" alt="Face recognition" src="assets/scan-light.png">
   </picture>
 </h1>
 
