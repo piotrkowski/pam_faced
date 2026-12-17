@@ -35,6 +35,7 @@ in {
 
   config = lib.mkIf (cfg.enable && !cfg.settings.core.disabled) {
     security.pam.services = lib.genAttrs cfg.pam.services (name: {
+      enable = true;
       rules.auth.faced = {
         order = config.security.pam.services.${name}.rules.auth.unix.order - 1;
         inherit (cfg) control;

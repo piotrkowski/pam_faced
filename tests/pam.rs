@@ -36,20 +36,20 @@ fn authenticate(user: &str, args: &str, remote: bool) -> i32 {
     let module =
         std::path::Path::new(env!("CARGO_BIN_EXE_faced-test")).with_file_name("libpam_faced.so");
     assert!(module.is_file(), "{}", module.display());
-    let dir = tempfile::tempdir().unwrap();
+    let dir = nix::unistd::mkdtemp(&std::env::temp_dir().join("pam-faced-XXXXXX")).unwrap();
     fs::write(
-        dir.path().join("face-test"),
+        dir.join("face-test"),
         format!("auth required {} {args}\n", module.display()),
     )
     .unwrap();
-    let path = CString::new(dir.path().as_os_str().as_encoded_bytes()).unwrap();
+    let path = CString::new(dir.as_os_str().as_encoded_bytes()).unwrap();
     let name = CString::new(user).unwrap();
     let mut handle = ptr::null_mut();
     let conv = Conversation {
         callback: reject_prompt,
         data: ptr::null_mut(),
     };
-    unsafe {
+    let result = unsafe {
         assert_eq!(
             pam_start_confdir(
                 c"face-test".as_ptr(),
@@ -66,7 +66,9 @@ fn authenticate(user: &str, args: &str, remote: bool) -> i32 {
         let status = pam_authenticate(handle, 0);
         assert_eq!(pam_end(handle, status), 0);
         status
-    }
+    };
+    fs::remove_dir_all(dir).unwrap();
+    result
 }
 
 #[test]

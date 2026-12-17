@@ -10,10 +10,14 @@
       packages = eachSystem (system:
         let pkgs = nixpkgs.legacyPackages.${system};
         in {
+          locker-tests = pkgs.testers.runNixOSTest (import ./tests/vm { inherit self pkgs; });
           default = pkgs.rustPlatform.buildRustPackage {
             pname = "pam_faced";
             version = (builtins.fromTOML (builtins.readFile ./Cargo.toml)).package.version;
-            src = self;
+            src = pkgs.lib.fileset.toSource {
+              root = ./.;
+              fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./src ./tests/pam.rs ./assets ];
+            };
             cargoLock.lockFile = ./Cargo.lock;
             buildInputs = [ pkgs.pam ];
             installPhase = ''
