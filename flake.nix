@@ -10,6 +10,10 @@
       packages = eachSystem (system:
         let pkgs = nixpkgs.legacyPackages.${system};
         in {
+          ci-tools = pkgs.symlinkJoin {
+            name = "pam-faced-ci-tools";
+            paths = with pkgs; [ actionlint cargo-audit ruff syft ];
+          };
           locker-tests = pkgs.testers.runNixOSTest (import ./tests/vm { inherit self pkgs; });
           default = pkgs.rustPlatform.buildRustPackage {
             pname = "pam_faced";
