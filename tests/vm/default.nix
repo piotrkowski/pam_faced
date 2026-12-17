@@ -17,6 +17,7 @@
     users.groups.faced = {};
     services.pam_faced = {
       enable = true;
+      pam.text = "Looking for your face...";
       pam.services = [
         "swaylock" "gtklock" "waylock" "hyprlock"
         "i3lock" "i3lock-color" "xsecurelock" "xlock" "xscreensaver" "face-test"
@@ -37,6 +38,7 @@
         ExecStart = "${pkgs.python3}/bin/python ${./server.py}";
       };
     };
+    environment.etc."locker-profiles.json".text = builtins.toJSON self.lib.lockers;
     fonts.packages = [ pkgs.dejavu_fonts ];
     hardware.graphics.enable = true;
     services.xscreensaver.enable = true;

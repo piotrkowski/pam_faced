@@ -36,6 +36,7 @@
           };
         });
       nixosModules.default = import ./module.nix self;
+      lib.lockers = import ./lockers.nix;
       checks = eachSystem (system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
@@ -58,6 +59,7 @@
         in {
           package = self.packages.${system}.default;
           module = assert pkgs.lib.hasInfix "pam_faced.so timeout=2" services.swaylock.text;
+            assert !(pkgs.lib.hasInfix "text=" services.swaylock.text);
             assert !(services.sudo.rules.auth ? faced);
             pkgs.writeText "swaylock-pam" services.swaylock.text;
           policy = pkgs.runCommand "pam-faced-policy" { nativeBuildInputs = [ pkgs.lean4 ]; } ''

@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess as sp
 import sys
@@ -14,16 +15,24 @@ def requests():
     return len(log.read_text().splitlines()) if log.exists() else 0
 
 
-def check_pam(service, response, password, expected):
+def check_pam(service, response, password, expected, silent=False):
     mode.write_text(response)
     count = requests()
+    operation = "authenticate(PAM_SILENT)" if silent else "authenticate"
     proc = sp.run(
-        ["pamtester", service, "alice", "authenticate"],
+        ["pamtester", service, "alice", operation],
         input=password + "\n",
         text=True,
+        capture_output=True,
         check=False,
         timeout=10,
     )
+    expected_text = (
+        service == "face-test" and response in ("accept", "reject") and not silent
+    )
+    assert (proc.stdout + proc.stderr).count("Looking for your face...") == int(
+        expected_text
+    ), (service, response, proc.stderr)
     assert (proc.returncode == 0) == expected and requests() == count + 1, (
         service,
         response,
@@ -31,6 +40,7 @@ def check_pam(service, response, password, expected):
 
 
 check_pam("face-test", "accept", "", True)
+check_pam("face-test", "accept", "", True, silent=True)
 check_pam("face-test", "reject", "fixture", True)
 check_pam("face-test", "timeout", "fixture", True)
 check_pam("face-test", "malformed", "fixture", True)
@@ -45,15 +55,14 @@ os.environ.update(
     WLR_RENDERER="pixman",
     WLR_LIBINPUT_NO_DEVICES="1",
     WAYLAND_DISPLAY="wayland-1",
-    XSECURELOCK_PAM_SERVICE="xsecurelock",
-    XSECURELOCK_NO_PAM_RHOST="1",
     XSECURELOCK_SAVER="saver_blank",
     LIBGL_ALWAYS_SOFTWARE="1",
     XDG_SESSION_TYPE="wayland",
 )
 (runtime / "sway.conf").write_text("output * mode 800x600\nxwayland disable\n")
+profiles = json.loads(Path("/etc/locker-profiles.json").read_text())
 (runtime / "hypr.conf").write_text(
-    "general {\n immediate_render = true\n disable_screencopy = true\n}\ninput-field {\n size = 200,50\n}\n"
+    profiles["hyprlock"]["config"] + "\ngeneral:disable_screencopy = true\n"
 )
 Path.home().joinpath(".xscreensaver").write_text("mode: blank\nlock: True\n")
 x = sp.Popen(["Xvfb", ":1", "-screen", "0", "800x600x24", "-nolisten", "tcp"])
@@ -94,9 +103,14 @@ def exercise(name, command, accept):
             os.environ["XDG_SESSION_TYPE"] = "x11"
         mode.write_text("accept" if accept else "reject")
         count = requests()
+        profile = profiles.get(name, {})
         locker = sp.Popen(
-            command.split(),
-            env={**os.environ, "GDK_BACKEND": "wayland" if wayland else "x11"},
+            [*command.split(), *profile.get("args", [])],
+            env={
+                **os.environ,
+                **profile.get("env", {}),
+                "GDK_BACKEND": "wayland" if wayland else "x11",
+            },
         )
         if name == "xscreensaver":
             time.sleep(1.5)

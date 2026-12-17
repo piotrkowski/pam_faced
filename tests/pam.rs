@@ -76,6 +76,18 @@ fn isolated_linux_pam() {
     assert_eq!(authenticate("root", "", false), 9);
     assert_eq!(authenticate("test", "timeout=3", true), 7);
     for args in [
+        "[text=Looking for your face...]",
+        "timeout=3 text=Scanning",
+        "text=Scanning timeout=1",
+    ] {
+        assert_eq!(authenticate("root", args, false), 9);
+    }
+    for args in [
+        "text=",
+        "[text=  ]",
+        "text=a text=b",
+        "timeout=1 timeout=2 text=Checking",
+        &format!("text={}", "x".repeat(161)),
         "timeout=0",
         "timeout=11",
         "timeout=bad",
