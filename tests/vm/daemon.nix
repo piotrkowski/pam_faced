@@ -16,6 +16,7 @@ in {
     services.pam_faced = {
       enable = true;
       daemon.enable = true;
+      daemon.prewarmOnResume = true;
       daemon.device = "/dev/v4l/by-path/missing-video-index0";
     };
     environment.systemPackages = [ pkgs.pamtester ];
@@ -25,6 +26,9 @@ in {
   testScript = ''
     machine.wait_for_unit("faced.service")
     machine.wait_for_file("/run/faced/faced.sock")
+    machine.succeed("systemctl show -p Environment faced | grep -F FACED_PREWARM=1")
+    pid = machine.succeed("systemctl show -p MainPID --value faced")
+    machine.succeed("systemctl kill --kill-whom=main --signal=USR1 faced.service")
     path = "/var/lib/pam-faced/1000.sface-v1"
     machine.fail("facectl status alice")
     machine.fail("facectl enroll alice")
@@ -42,6 +46,7 @@ in {
     machine.succeed("facectl remove alice")
     machine.fail("facectl status alice")
     machine.succeed(f"test ! -e {path}")
+    assert pid == machine.succeed("systemctl show -p MainPID --value faced")
     machine.succeed("systemctl restart faced.service")
     machine.wait_for_file("/run/faced/faced.sock")
   '';

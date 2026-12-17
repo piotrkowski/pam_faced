@@ -81,6 +81,8 @@
           package = self.packages.${system}.default;
           daemon = self.packages.${system}.faced;
           module = assert host.config.systemd.services.faced.serviceConfig.User == "faced";
+            assert !(host.config.systemd.services.faced.environment ? FACED_PREWARM);
+            assert !(pkgs.lib.hasInfix "USR1 faced.service" host.config.powerManagement.resumeCommands);
             assert pkgs.lib.hasInfix "pam_faced.so timeout=2" services.swaylock.text;
             assert !(pkgs.lib.hasInfix "text=" services.swaylock.text);
             assert !(services.sudo.rules.auth ? faced);

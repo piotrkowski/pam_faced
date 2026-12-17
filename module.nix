@@ -12,6 +12,7 @@ in {
   options.services.pam_faced = {
     enable = lib.mkEnableOption "face authentication with faced";
     daemon.enable = lib.mkEnableOption "the experimental local faced daemon";
+    daemon.prewarmOnResume = lib.mkEnableOption "brief IR capture after resume for faster authentication";
     daemon.device = lib.mkOption {
       type = lib.types.strMatching "/dev/v4l/by-path/[a-zA-Z0-9._:+-]+-video-index[0-9]+";
       description = "Stable V4L2 path to a built-in 640x360 GREY infrared camera.";
@@ -54,8 +55,12 @@ in {
       isSystemUser = true;
       group = "faced";
     };
+    powerManagement.resumeCommands = lib.mkIf (cfg.daemon.enable && cfg.daemon.prewarmOnResume) ''
+      ${pkgs.systemd}/bin/systemctl kill --kill-whom=main --signal=USR1 faced.service || true
+    '';
     systemd.services.faced = lib.mkIf cfg.daemon.enable {
       description = "Local face authentication";
+      environment.FACED_PREWARM = lib.mkIf cfg.daemon.prewarmOnResume "1";
       wantedBy = [ "multi-user.target" ];
       serviceConfig = {
         ExecStart = "${packages.faced}/bin/faced ${cfg.daemon.device} ${packages.faced-models}";

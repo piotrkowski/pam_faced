@@ -11,11 +11,9 @@ fn load_models() -> Result<()> {
 #[ignore = "opens a built-in IR camera without saving frames"]
 fn capture() -> Result<()> {
     let engine = camera::load(Path::new(&env::var("FACED_MODEL_DIR")?))?;
-    let mut camera = camera::open(&env::var("FACED_TEST_DEVICE")?)?;
+    let mut camera = camera::open(&env::var("FACED_TEST_DEVICE")?, 2)?;
     for _ in 0..6 {
-        if let Observation::Face(sample) =
-            camera::next(&engine, &mut camera, Duration::from_secs(2))?
-        {
+        if let Observation::Face(sample) = camera.next(&engine, Duration::from_secs(2))? {
             assert!(valid(&sample.vector));
         }
     }
@@ -243,12 +241,12 @@ fn capture_match() -> Result<()> {
     eprintln!("load {:?}", start.elapsed());
     let mut reference = template(0);
     {
-        let mut camera = camera::open(&path)?;
+        let mut camera = camera::open(&path, 2)?;
         let end = Instant::now() + Duration::from_secs(8);
         let mut count = 0;
         while reference.samples.len() < 6 && Instant::now() < end {
             count += 1;
-            match camera::next(&engine, &mut camera, Duration::from_secs(2))? {
+            match camera.next(&engine, Duration::from_secs(2))? {
                 Observation::Multiple => bail!("multiple faces"),
                 Observation::Missing | Observation::Unlit => continue,
                 Observation::Face(sample) => {
@@ -268,7 +266,7 @@ fn capture_match() -> Result<()> {
     for _ in 0..10 {
         let (_client, mut server) = UnixStream::pair()?;
         let start = Instant::now();
-        let mut camera = camera::open(&path)?;
+        let mut camera = camera::open(&path, 2)?;
         let mut frames = 0;
         let mut faces = 0;
         let mut first = None;
@@ -279,7 +277,7 @@ fn capture_match() -> Result<()> {
             Path::new(""),
             start + Duration::from_secs(1),
             |timeout| {
-                let obs = camera::next(&engine, &mut camera, timeout)?;
+                let obs = camera.next(&engine, timeout)?;
                 first.get_or_insert(start.elapsed());
                 frames += 1;
                 faces += usize::from(matches!(obs, Observation::Face(_)));
@@ -322,5 +320,45 @@ fn stale_match_does_not_count() -> Result<()> {
         },
     )?;
     assert!(!ok);
+    Ok(())
+}
+
+#[test]
+fn prewarm_only_accepts_new_monotonic_exposures() -> Result<()> {
+    use v4l::buffer::{Flags, Metadata};
+    use v4l::timestamp::Timestamp;
+    let flags = Flags::TIMESTAMP_MONOTONIC | Flags::TSTAMP_SRC_SOE;
+    let mut meta = Metadata {
+        flags,
+        timestamp: Timestamp::new(1, 1),
+        ..Default::default()
+    };
+    let mut cutoff = 1_000_002;
+    for usec in [1, 2, 1] {
+        meta.timestamp.usec = usec;
+        assert!(!camera::advance(&mut cutoff, &meta)?);
+        assert_eq!(cutoff, 1_000_002);
+    }
+    meta.timestamp.usec = 3;
+    assert!(camera::advance(&mut cutoff, &meta)?);
+    assert!(!camera::advance(&mut cutoff, &meta)?);
+    for bad in [
+        Flags::TIMESTAMP_MONOTONIC,
+        Flags::TSTAMP_SRC_SOE,
+        flags | Flags::ERROR,
+    ] {
+        meta.flags = bad;
+        assert!(camera::advance(&mut cutoff, &meta).is_err());
+    }
+    meta.flags = flags;
+    for stamp in [
+        Timestamp::new(1, 1_000_000),
+        Timestamp::new(-1, 0),
+        Timestamp::new(i64::MAX, 0),
+    ] {
+        meta.timestamp = stamp;
+        assert!(camera::advance(&mut cutoff, &meta).is_err());
+        assert_eq!(cutoff, 1_000_003);
+    }
     Ok(())
 }

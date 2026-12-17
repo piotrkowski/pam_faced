@@ -3,7 +3,12 @@ mod camera;
 
 use anyhow::{Result, bail, ensure};
 use nix::{
+    poll::{PollFd, PollFlags, PollTimeout, poll},
     sys::socket::{MsgFlags, getsockopt, recv, sockopt::PeerCredentials},
+    sys::{
+        signal::{SigSet, Signal},
+        signalfd::{SfdFlags, SignalFd},
+    },
     unistd::{Uid, User},
 };
 use serde::{Deserialize, Serialize};
@@ -13,7 +18,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     os::{
-        fd::AsRawFd,
+        fd::{AsFd, AsRawFd},
         unix::{
             fs::{OpenOptionsExt, PermissionsExt},
             net::{UnixListener, UnixStream},
@@ -137,14 +142,8 @@ enum Observation {
 }
 
 fn connected(stream: &UnixStream) -> bool {
-    matches!(
-        recv(
-            stream.as_raw_fd(),
-            &mut [0],
-            MsgFlags::MSG_PEEK | MsgFlags::MSG_DONTWAIT
-        ),
-        Err(nix::errno::Errno::EAGAIN)
-    )
+    let flags = MsgFlags::MSG_PEEK | MsgFlags::MSG_DONTWAIT;
+    recv(stream.as_raw_fd(), &mut [0], flags) == Err(nix::errno::Errno::EAGAIN)
 }
 
 fn scan(
@@ -166,11 +165,8 @@ fn scan(
         send(stream, "center")?;
     }
     while connected(stream) && Instant::now() < deadline {
-        let observation = next(
-            deadline
-                .saturating_duration_since(Instant::now())
-                .min(Duration::from_secs(2)),
-        )?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let observation = next(remaining.min(Duration::from_secs(2)))?;
         ensure!(Instant::now() < deadline && connected(stream), "cancelled");
         let sample = match observation {
             Observation::Multiple => {
@@ -189,10 +185,8 @@ fn scan(
             }
             Observation::Face(sample) => sample,
         };
-        ensure!(
-            valid(&sample.vector) && sample.turn.is_finite(),
-            "invalid sample"
-        );
+        let usable = valid(&sample.vector) && sample.turn.is_finite();
+        ensure!(usable, "invalid sample");
         if enrolling {
             let count = template.samples.len();
             if last.is_some_and(|t: Instant| t.elapsed() < Duration::from_millis(300)) {
@@ -255,6 +249,7 @@ fn serve(
     engine: &facecore::FaceEngine,
     device: &str,
     limits: &mut HashMap<u32, Vec<Instant>>,
+    camera: &mut Option<camera::Video>,
 ) -> Result<bool> {
     let peer = getsockopt(stream, PeerCredentials)?.uid();
     let r = request(stream)?;
@@ -268,22 +263,16 @@ fn serve(
         return Ok(true);
     }
     let (template, timeout) = if matches!(r.op, Op::Enroll | Op::Replace) {
-        if path.try_exists()? != (r.op == Op::Replace) {
-            let event = if r.op == Op::Enroll {
-                "exists"
-            } else {
-                "absent"
-            };
-            send(stream, event)?;
+        let exists = path.try_exists()?;
+        if exists != (r.op == Op::Replace) {
+            send(stream, if exists { "exists" } else { "absent" })?;
             return Ok(false);
         }
-        (
-            Template {
-                user: r.user,
-                samples: vec![],
-            },
-            Duration::from_secs(45),
-        )
+        let empty = Template {
+            user: r.user,
+            samples: vec![],
+        };
+        (empty, Duration::from_secs(45))
     } else {
         let data = Template::load(&path, &r.user)?;
         if r.op == Op::Status {
@@ -291,16 +280,20 @@ fn serve(
         }
         let recent = limits.entry(uid).or_default();
         recent.retain(|t| t.elapsed() < Duration::from_secs(30));
-        if recent.len() >= 5 {
-            bail!("rate limited")
-        }
+        ensure!(recent.len() < 5, "rate limited");
         recent.push(Instant::now());
         (data, Duration::from_millis(r.timeout_ms))
     };
     let deadline = Instant::now() + timeout;
-    let mut camera = camera::open(device)?;
+    let video = match camera {
+        Some(video) if r.op == Op::Auth => video.begin()?,
+        _ => {
+            *camera = None;
+            camera.insert(camera::open(device, 2)?)
+        }
+    };
     let ok = scan(stream, r.op, template, &path, deadline, |left| {
-        camera::next(engine, &mut camera, left)
+        video.next(engine, left)
     })?;
     if ok {
         limits.remove(&uid);
@@ -314,22 +307,42 @@ fn main() -> Result<()> {
     let [device, models] = args.as_slice() else {
         bail!("usage: faced DEVICE MODEL_DIR")
     };
+    let mut mask = SigSet::empty();
+    mask.add(Signal::SIGUSR1);
+    mask.thread_block()?;
+    let wake = SignalFd::with_flags(&mask, SfdFlags::SFD_CLOEXEC | SfdFlags::SFD_NONBLOCK)?;
     let engine = camera::load(Path::new(models))?;
     let listener = UnixListener::bind(SOCKET)?;
     fs::set_permissions(SOCKET, fs::Permissions::from_mode(0o666))?;
     let mut limits = HashMap::new();
-    for stream in listener.incoming() {
-        let mut stream = stream?;
+    let input = PollFd::new(listener.as_fd(), PollFlags::POLLIN);
+    let mut fds = [input, PollFd::new(wake.as_fd(), PollFlags::POLLIN)];
+    loop {
+        poll(&mut fds, PollTimeout::NONE)?;
+        let resume = wake.read_signal()?.is_some();
+        let mut camera = None;
+        if !fds[0].any().unwrap_or(false) {
+            if !resume || env::var("FACED_PREWARM").as_deref() != Ok("1") {
+                continue;
+            }
+            let Ok(prepared) = camera::prepare(device) else {
+                continue;
+            };
+            if poll(&mut fds[..1], 500u16)? == 0 {
+                continue;
+            }
+            camera = Some(prepared);
+        }
+        let (mut stream, _) = listener.accept()?;
         stream.set_write_timeout(Some(Duration::from_secs(1)))?;
         let start = Instant::now();
-        let ok = serve(&mut stream, &engine, device, &mut limits).unwrap_or(false);
-        let _ = writeln!(
-            stream,
-            "{{\"ev\":\"result\",\"ok\":{ok},\"ms\":{}}}",
-            start.elapsed().as_millis()
-        );
+        let ok = serve(&mut stream, &engine, device, &mut limits, &mut camera).unwrap_or(false);
+        let ms = start.elapsed().as_millis();
+        let _ = writeln!(stream, r#"{{"ev":"result","ok":{ok},"ms":{ms}}}"#);
+        drop(stream);
+        drop(camera);
+        wake.read_signal()?;
     }
-    Ok(())
 }
 
 #[cfg(test)]

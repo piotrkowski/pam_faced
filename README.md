@@ -76,6 +76,8 @@ faced-test
 
 Look ahead, turn to each side, then look ahead again. Use `replace` to update or `remove` to delete a template. The daemon stores face vectors in `/var/lib/pam-faced`. It does not save images. Remove templates before reusing accounts.
 
+Optional `daemon.prewarmOnResume = true;` starts the camera on resume, even before a login attempt. It waits up to 500 ms after the first frame for a connection. Only exposures started after the authentication request can count. This option is off by default.
+
 Nix fetches [pinned YuNet and SFace models](faced/models.json). The match threshold is experimental. There is no liveness check. [Biometric testing](https://github.com/piotrkowski/pam_faced/issues/2) is pending.
 
 ## Optional scan message
