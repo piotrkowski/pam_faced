@@ -28,16 +28,17 @@ jobs:
           ruff format --check tests/vm
           ruff check tests/vm
           cargo audit --deny warnings
+          cargo audit --deny warnings -f faced/Cargo.lock
           syft scan dir:. --source-name pam_faced -o spdx-json=sbom.spdx.json
           jq -e 'any(.packages[]; .name == "serde_json")' sbom.spdx.json
       - name: Check the package, NixOS configuration and Lean proofs
         run: nix flake check -L
-      - name: Test ten screen lockers in a NixOS VM
+      - name: Test the daemon and ten screen lockers in NixOS VMs
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
         run: |
           test -c /dev/kvm
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-          nix build -L .#locker-tests
+          nix build -L .#daemon-tests .#locker-tests
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: sbom
@@ -60,6 +61,7 @@ jobs:
         run: |
           if [[ '${{ matrix.build }}' == primary ]]; then
             cargo fmt --check
+            cargo fmt --manifest-path faced/Cargo.toml --check
             cargo clippy --locked --all-targets -- -D warnings
           fi
       - name: Build packages

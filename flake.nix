@@ -15,6 +15,19 @@
             paths = with pkgs; [ actionlint cargo-audit ruff syft ];
           };
           locker-tests = pkgs.testers.runNixOSTest (import ./tests/vm { inherit self pkgs; });
+          daemon-tests = pkgs.testers.runNixOSTest (import ./tests/vm/daemon.nix { inherit self pkgs; });
+          faced-models = pkgs.linkFarm "faced-models" (pkgs.lib.mapAttrsToList
+            (name: pin: { inherit name; path = pkgs.fetchurl pin; })
+            (builtins.fromJSON (builtins.readFile ./faced/models.json)));
+          faced = pkgs.rustPlatform.buildRustPackage {
+            pname = "faced";
+            version = (builtins.fromTOML (builtins.readFile ./faced/Cargo.toml)).package.version;
+            src = ./faced;
+            cargoLock.lockFile = ./faced/Cargo.lock;
+            nativeBuildInputs = [ pkgs.rustPlatform.bindgenHook ];
+            FACED_MODEL_DIR = self.packages.${system}.faced-models;
+            checkFlags = [ "--include-ignored" "--skip" "tests::capture" ];
+          };
           default = pkgs.rustPlatform.buildRustPackage {
             pname = "pam_faced";
             version = (builtins.fromTOML (builtins.readFile ./Cargo.toml)).package.version;
@@ -25,13 +38,14 @@
             cargoLock.lockFile = ./Cargo.lock;
             buildInputs = [ pkgs.pam ];
             installPhase = ''
+              install -Dm755 target/*/release/facectl "$out/bin/facectl"
               install -Dm755 target/*/release/faced-test "$out/bin/faced-test"
               install -Dm755 target/*/release/libpam_faced.so "$out/lib/security/pam_faced.so"
               install -Dm644 -t "$out/share/pam_faced" assets/*.png
             '';
             postFixup = ''
               test -f ${pkgs.systemd}/lib/libnss_systemd.so.2
-              patchelf --force-rpath --add-rpath ${pkgs.systemd}/lib "$out/bin/faced-test"
+              patchelf --force-rpath --add-rpath ${pkgs.systemd}/lib "$out/bin/faced-test" "$out/bin/facectl"
             '';
             meta = {
               mainProgram = "faced-test";
@@ -53,6 +67,8 @@
                 system.stateVersion = "26.05";
                 services.pam_faced = {
                   enable = true;
+                  daemon.enable = true;
+                  daemon.device = "/dev/v4l/by-path/test-video-index0";
                   pam.services = [ "swaylock" ];
                   pam.timeoutSeconds = 2;
                   control = "sufficient";
@@ -63,7 +79,11 @@
           services = host.config.security.pam.services;
         in {
           package = self.packages.${system}.default;
-          module = assert pkgs.lib.hasInfix "pam_faced.so timeout=2" services.swaylock.text;
+          daemon = self.packages.${system}.faced;
+          module = assert host.config.systemd.services.faced.serviceConfig.User == "faced";
+            assert !(host.config.systemd.services.faced.environment ? FACED_PREWARM);
+            assert !(pkgs.lib.hasInfix "USR1 faced.service" host.config.powerManagement.resumeCommands);
+            assert pkgs.lib.hasInfix "pam_faced.so timeout=2" services.swaylock.text;
             assert !(pkgs.lib.hasInfix "text=" services.swaylock.text);
             assert !(services.sudo.rules.auth ? faced);
             pkgs.writeText "swaylock-pam" services.swaylock.text;

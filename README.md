@@ -8,7 +8,7 @@
   An experimental Rust PAM module that adds face recognition to Linux screen lockers.
 </p>
 
-**Prerequisite** — A compatible `faced` service must already be running on `/run/faced/faced.sock`. The daemon, models and `facectl` are [not distributed yet](https://github.com/piotrkowski/pam_faced/issues/2). Keep a separate way to log in.
+**Prerequisite** — A compatible `faced` service must already be running on `/run/faced/faced.sock`. Release packages contain only the PAM module and test tool. The [experimental daemon](#local-daemon) is available from source. Keep a separate way to log in.
 
 ## Install
 
@@ -55,6 +55,30 @@ services.pam_faced = {
 
 - `required` (default) — You need both a face match and your password.
 - `sufficient` — A face match or your password unlocks the screen.
+
+### Local daemon
+
+Use a flake revision that includes `daemon.enable` (after v0.1.0). Start with `pam.services = []` and no other `faced` service. Select the built-in IR camera from `/dev/v4l/by-path/`. Only 640×360 GREY is supported.
+
+```nix
+services.pam_faced = {
+  enable = true;
+  daemon.enable = true;
+  daemon.device = "/dev/v4l/by-path/REPLACE-WITH-YOUR-CAMERA-video-index0";
+};
+```
+
+```sh
+run0 -- /run/current-system/sw/bin/facectl enroll "$(id -un)"
+facectl status "$(id -un)"
+faced-test
+```
+
+Look ahead, turn to each side, then look ahead again. Use `replace` to update or `remove` to delete a template. The daemon stores face vectors in `/var/lib/pam-faced`. It does not save images. Remove templates before reusing accounts.
+
+Optional `daemon.prewarmOnResume = true;` starts the camera on resume, even before a login attempt. It waits up to 500 ms after the first frame for a connection. Only exposures started after the authentication request can count. This option is off by default.
+
+Nix fetches [pinned YuNet and SFace models](faced/models.json). The match threshold is experimental. There is no liveness check. [Biometric testing](https://github.com/piotrkowski/pam_faced/issues/2) is pending.
 
 ## Optional scan message
 

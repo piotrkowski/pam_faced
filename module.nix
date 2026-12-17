@@ -2,6 +2,7 @@ self:
 { config, lib, pkgs, ... }:
 let
   cfg = config.services.pam_faced;
+  packages = self.packages.${pkgs.stdenv.hostPlatform.system};
   path = [ "services" "pam_faced" ];
 in {
   imports = [
@@ -9,7 +10,13 @@ in {
   ];
 
   options.services.pam_faced = {
-    enable = lib.mkEnableOption "face authentication with an external faced daemon";
+    enable = lib.mkEnableOption "face authentication with faced";
+    daemon.enable = lib.mkEnableOption "the experimental local faced daemon";
+    daemon.prewarmOnResume = lib.mkEnableOption "brief IR capture after resume for faster authentication";
+    daemon.device = lib.mkOption {
+      type = lib.types.strMatching "/dev/v4l/by-path/[a-zA-Z0-9._:+-]+-video-index[0-9]+";
+      description = "Stable V4L2 path to a built-in 640x360 GREY infrared camera.";
+    };
     package = lib.mkOption {
       type = lib.types.package;
       default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
@@ -42,6 +49,43 @@ in {
   };
 
   config = lib.mkIf (cfg.enable && !cfg.settings.core.disabled) {
+    environment.systemPackages = lib.mkIf cfg.daemon.enable [ cfg.package ];
+    users.groups.faced = lib.mkIf cfg.daemon.enable {};
+    users.users.faced = lib.mkIf cfg.daemon.enable {
+      isSystemUser = true;
+      group = "faced";
+    };
+    powerManagement.resumeCommands = lib.mkIf (cfg.daemon.enable && cfg.daemon.prewarmOnResume) ''
+      ${pkgs.systemd}/bin/systemctl kill --kill-whom=main --signal=USR1 faced.service || true
+    '';
+    systemd.services.faced = lib.mkIf cfg.daemon.enable {
+      description = "Local face authentication";
+      environment.FACED_PREWARM = lib.mkIf cfg.daemon.prewarmOnResume "1";
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig = {
+        ExecStart = "${packages.faced}/bin/faced ${cfg.daemon.device} ${packages.faced-models}";
+        User = "faced";
+        Group = "faced";
+        SupplementaryGroups = [ "video" ];
+        DevicePolicy = "closed";
+        DeviceAllow = [ "${cfg.daemon.device} rw" ];
+        RuntimeDirectory = "faced";
+        RuntimeDirectoryMode = "0755";
+        StateDirectory = "pam-faced";
+        StateDirectoryMode = "0700";
+        UMask = "0077";
+        Restart = "on-failure";
+        NoNewPrivileges = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateNetwork = true;
+        PrivateTmp = true;
+        RestrictAddressFamilies = [ "AF_UNIX" ];
+        CapabilityBoundingSet = "";
+        MemoryDenyWriteExecute = true;
+        LimitCORE = 0;
+      };
+    };
     security.pam.services = lib.genAttrs cfg.pam.services (name: {
       enable = true;
       rules.auth.faced = {
