@@ -21,6 +21,10 @@
               install -Dm755 target/*/release/libpam_faced.so "$out/lib/security/pam_faced.so"
               install -Dm644 assets/scan.gif "$out/share/pam_faced/scan.gif"
             '';
+            postFixup = ''
+              test -f ${pkgs.systemd}/lib/libnss_systemd.so.2
+              patchelf --force-rpath --add-rpath ${pkgs.systemd}/lib "$out/bin/faced-test"
+            '';
             meta = {
               license = pkgs.lib.licenses.mit;
               platforms = systems;
