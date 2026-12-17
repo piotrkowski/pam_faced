@@ -34,6 +34,7 @@
               patchelf --force-rpath --add-rpath ${pkgs.systemd}/lib "$out/bin/faced-test"
             '';
             meta = {
+              mainProgram = "faced-test";
               license = pkgs.lib.licenses.mit;
               platforms = systems;
             };

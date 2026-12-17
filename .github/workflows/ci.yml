@@ -56,10 +56,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Prepare Linux-PAM and Rust
-        run: |
-          rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
-          rustup override set 1.100.1
       - name: Build and verify the PAM module
         run: |
           if [[ '${{ matrix.build }}' == primary ]]; then
@@ -68,8 +64,7 @@ jobs:
           fi
       - name: Build packages
         run: |
-          bash packaging/nfpm.sh
-          PATH="$RUNNER_TEMP:$PATH" bash packaging/rebuild.sh
+          bash packaging/rebuild.sh
       - name: Install packages in disposable systems
         if: matrix.build == 'primary'
         run: bash packaging/smoke.sh

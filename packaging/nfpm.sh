@@ -8,7 +8,7 @@ esac
 machine=$(uname -m)
 version=2.49.2
 archive="nfpm_${version}_Linux_${machine/aarch64/arm64}.tar.gz"
-cd "$RUNNER_TEMP"
+cd "$1"
 curl -fsSL --retry 3 "https://github.com/goreleaser/nfpm/releases/download/v$version/$archive" -o "$archive"
 echo "$digest  $archive" | sha256sum -c -
 tar -xzf "$archive" nfpm
