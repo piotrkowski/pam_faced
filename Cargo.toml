@@ -1,0 +1,22 @@
+[package]
+name = "pam_faced"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Face authentication for Linux screen lockers via PAM and faced"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+nix = { version = "0.31", features = ["user", "socket", "poll"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+strip = "symbols"
+lto = true

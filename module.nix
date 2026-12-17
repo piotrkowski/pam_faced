@@ -1,0 +1,46 @@
+self:
+{ config, lib, pkgs, ... }:
+let
+  cfg = config.services.pam_faced;
+  path = [ "services" "pam_faced" ];
+in {
+  imports = [
+    (lib.mkAliasOptionModule (path ++ [ "pam" "timeoutSeconds" ]) (path ++ [ "settings" "video" "timeout" ]))
+  ];
+
+  options.services.pam_faced = {
+    enable = lib.mkEnableOption "face authentication with an external faced daemon";
+    package = lib.mkOption {
+      type = lib.types.package;
+      default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+      description = "Package providing pam_faced.so.";
+    };
+    control = lib.mkOption {
+      type = lib.types.enum [ "required" "sufficient" "requisite" "optional" ];
+      default = "required";
+      description = "PAM control flag. Sufficient permits a face match instead of a password.";
+    };
+    settings.video.timeout = lib.mkOption {
+      type = lib.types.ints.between 1 10;
+      default = 3;
+      description = "Scan budget in seconds.";
+    };
+    settings.core.disabled = lib.mkEnableOption "disabling all face authentication rules";
+    pam.services = lib.mkOption {
+      type = lib.types.listOf (lib.types.strMatching "[a-zA-Z0-9_-][a-zA-Z0-9_.-]*");
+      default = [];
+      description = "Local screen locker PAM services to enable.";
+    };
+  };
+
+  config = lib.mkIf (cfg.enable && !cfg.settings.core.disabled) {
+    security.pam.services = lib.genAttrs cfg.pam.services (name: {
+      rules.auth.faced = {
+        order = config.security.pam.services.${name}.rules.auth.unix.order - 1;
+        inherit (cfg) control;
+        modulePath = "${cfg.package}/lib/security/pam_faced.so";
+        settings.timeout = cfg.settings.video.timeout;
+      };
+    });
+  };
+}
