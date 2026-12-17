@@ -1,0 +1,21 @@
+[package]
+name = "faced"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+anyhow = "1"
+facecore = "0.3.5"
+nix = { version = "0.31", features = ["socket", "user", "fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+v4l = "0.14"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = "symbols"

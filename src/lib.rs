@@ -47,7 +47,7 @@ fn event(line: &[u8]) -> Event {
     }
 }
 
-fn connect() -> io::Result<UnixStream> {
+pub fn connect() -> io::Result<UnixStream> {
     let uid = User::from_name("faced")?
         .ok_or(io::ErrorKind::NotFound)?
         .uid
