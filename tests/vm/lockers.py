@@ -56,7 +56,7 @@ os.environ.update(
     "general {\n immediate_render = true\n disable_screencopy = true\n}\ninput-field {\n size = 200,50\n}\n"
 )
 Path.home().joinpath(".xscreensaver").write_text("mode: blank\nlock: True\n")
-x = sp.Popen(["Xvfb", ":1", "-screen", "0", "1280x960x24", "-nolisten", "tcp"])
+x = sp.Popen(["Xvfb", ":1", "-screen", "0", "800x600x24", "-nolisten", "tcp"])
 time.sleep(1.5)
 cases = {
     "swaylock": "swaylock",
@@ -119,6 +119,11 @@ def exercise(name, command, accept):
         else:
             time.sleep(3.8)
             assert locker.poll() is None
+            sp.run(
+                ["maim", "-u", str(screens / (name + "-denied.png"))],
+                check=True,
+                timeout=5,
+            )
         if name == "xscreensaver":
             time.sleep(1.5)
             status = sp.check_output(["xscreensaver-command", "-time"], text=True)
