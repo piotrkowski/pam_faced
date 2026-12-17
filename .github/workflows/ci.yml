@@ -1,0 +1,142 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+  schedule:
+    - cron: '26 6 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c
+      - name: Check workflows, test helpers and RustSec advisories
+        run: |
+          tools=$(nix build --no-link --print-out-paths .#ci-tools)
+          export PATH="$tools/bin:$PATH"
+          actionlint
+          ruff format --check tests/vm
+          ruff check tests/vm
+          cargo audit --deny warnings
+          syft scan dir:. --source-name pam_faced -o spdx-json=sbom.spdx.json
+          jq -e 'any(.packages[]; .name == "serde_json")' sbom.spdx.json
+      - name: Check the package, NixOS configuration and Lean proofs
+        run: nix flake check -L
+      - name: Test ten screen lockers in a NixOS VM
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+        run: |
+          test -c /dev/kvm
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          nix build -L .#locker-tests
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sbom
+          path: sbom.spdx.json
+          if-no-files-found: error
+
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, ubuntu-22.04-arm]
+        build: [primary, repeat]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build and verify the PAM module
+        run: |
+          if [[ '${{ matrix.build }}' == primary ]]; then
+            cargo fmt --check
+            cargo clippy --locked --all-targets -- -D warnings
+          fi
+      - name: Build packages
+        run: |
+          bash packaging/rebuild.sh
+      - name: Install packages in disposable systems
+        if: matrix.build == 'primary'
+        run: bash packaging/smoke.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ matrix.build }}-${{ matrix.runner }}
+          path: dist/*
+          if-no-files-found: error
+
+  reproduce:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: '*-ubuntu-*'
+      - name: Compare independent builds byte for byte
+        run: |
+          for runner in ubuntu-22.04 ubuntu-22.04-arm; do
+            diff -qr "primary-$runner" "repeat-$runner"
+          done
+          test "$(find primary-* -type f | wc -l)" -eq 5
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [verify, reproduce]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: git merge-base --is-ancestor HEAD origin/main
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: '{primary-*,sbom}'
+          merge-multiple: true
+          path: dist
+      - name: Generate checksums
+        working-directory: dist
+        run: |
+          test -s sbom.spdx.json
+          test "$(find . -type f | wc -l)" -eq 6
+          sha256sum -- * > SHA256SUMS
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: dist/*
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-checksums: dist/SHA256SUMS
+          sbom-path: dist/sbom.spdx.json
+      - name: Publish the verified tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "pam_faced $GITHUB_REF_NAME" --draft --notes-from-tag
+          mkdir verified
+          gh release download "$GITHUB_REF_NAME" --dir verified
+          cd verified
+          sha256sum --check SHA256SUMS
+          for asset in *; do
+            cmp "$asset" "../dist/$asset"
+            gh attestation verify "$asset" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml" \
+              --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" --deny-self-hosted-runners
+          done
+          cd ..
+          gh release edit "$GITHUB_REF_NAME" --draft=false
