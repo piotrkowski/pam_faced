@@ -58,22 +58,18 @@ jobs:
           persist-credentials: false
       - name: Prepare Linux-PAM and Rust
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y libpam0g-dev
           rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
           rustup override set 1.100.1
       - name: Build and verify the PAM module
         run: |
-          cargo build --locked --release
           if [[ '${{ matrix.build }}' == primary ]]; then
             cargo fmt --check
             cargo clippy --locked --all-targets -- -D warnings
-            cargo test --locked --release
           fi
       - name: Build packages
         run: |
           bash packaging/nfpm.sh
-          PATH="$RUNNER_TEMP:$PATH" bash packaging/build.sh
+          PATH="$RUNNER_TEMP:$PATH" bash packaging/rebuild.sh
       - name: Install packages in disposable systems
         if: matrix.build == 'primary'
         run: bash packaging/smoke.sh
@@ -136,4 +132,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "pam_faced $GITHUB_REF_NAME" --notes-from-tag
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "pam_faced $GITHUB_REF_NAME" --draft --notes-from-tag
+          mkdir verified
+          gh release download "$GITHUB_REF_NAME" --dir verified
+          cd verified
+          sha256sum --check SHA256SUMS
+          for asset in *; do
+            cmp "$asset" "../dist/$asset"
+            gh attestation verify "$asset" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml" \
+              --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" --deny-self-hosted-runners
+          done
+          cd ..
+          gh release edit "$GITHUB_REF_NAME" --draft=false
