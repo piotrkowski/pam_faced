@@ -10,10 +10,14 @@
       packages = eachSystem (system:
         let pkgs = nixpkgs.legacyPackages.${system};
         in {
+          locker-tests = pkgs.testers.runNixOSTest (import ./tests/vm { inherit self pkgs; });
           default = pkgs.rustPlatform.buildRustPackage {
             pname = "pam_faced";
             version = (builtins.fromTOML (builtins.readFile ./Cargo.toml)).package.version;
-            src = self;
+            src = pkgs.lib.fileset.toSource {
+              root = ./.;
+              fileset = pkgs.lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./src ./tests/pam.rs ./assets ];
+            };
             cargoLock.lockFile = ./Cargo.lock;
             buildInputs = [ pkgs.pam ];
             installPhase = ''
@@ -32,6 +36,7 @@
           };
         });
       nixosModules.default = import ./module.nix self;
+      lib.lockers = import ./lockers.nix;
       checks = eachSystem (system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
@@ -54,6 +59,7 @@
         in {
           package = self.packages.${system}.default;
           module = assert pkgs.lib.hasInfix "pam_faced.so timeout=2" services.swaylock.text;
+            assert !(pkgs.lib.hasInfix "text=" services.swaylock.text);
             assert !(services.sudo.rules.auth ? faced);
             pkgs.writeText "swaylock-pam" services.swaylock.text;
           policy = pkgs.runCommand "pam-faced-policy" { nativeBuildInputs = [ pkgs.lean4 ]; } ''

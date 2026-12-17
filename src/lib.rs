@@ -33,6 +33,9 @@ struct Message<'a> {
 }
 
 fn event(line: &[u8]) -> Event {
+    if line.iter().find(|c| !c.is_ascii_whitespace()) != Some(&b'{') {
+        return Event::Error;
+    }
     let Ok(message) = serde_json::from_slice::<Message>(line) else {
         return Event::Error;
     };
@@ -90,32 +93,55 @@ pub enum Progress {
     Face,
 }
 
+#[derive(serde::Serialize)]
+struct Request<'a> {
+    op: &'static str,
+    user: &'a str,
+    timeout_ms: u128,
+}
+
 fn exchange(
     mut stream: UnixStream,
     user: &str,
     deadline: Instant,
-    mut update: impl FnMut(Progress),
+    update: impl FnMut(Progress),
 ) -> io::Result<bool> {
-    stream.set_nonblocking(true)?;
-    let mut request = serde_json::to_vec(&serde_json::json!({
-        "op":"auth","user":user,"timeout_ms":deadline.saturating_duration_since(Instant::now()).as_millis()
-    }))?;
-    request.push(b'\n');
     wait(&stream, PollFlags::POLLOUT, deadline)?;
+    let mut request = serde_json::to_vec(&Request {
+        op: "auth",
+        user,
+        timeout_ms: deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis(),
+    })?;
+    request.push(b'\n');
     stream.write_all(&request)?;
+    receive(deadline, update, |buf| {
+        wait(&stream, PollFlags::POLLIN, deadline)?;
+        stream.read(buf)
+    })
+}
+
+fn receive(
+    deadline: Instant,
+    mut update: impl FnMut(Progress),
+    mut read: impl FnMut(&mut [u8]) -> io::Result<usize>,
+) -> io::Result<bool> {
     let mut state = State::Start;
     let mut frame = [0; 1024];
     let mut used = 0;
     loop {
-        wait(&stream, PollFlags::POLLIN, deadline)?;
-        let count = stream.read(&mut frame[used..])?;
+        let count = read(&mut frame[used..])?;
         if count == 0 {
             return Ok(
                 policy::finish(state, used == 0, Instant::now() < deadline) == State::Accepted
             );
         }
+        let mut start = used;
         used += count;
-        while let Some(end) = frame[..used].iter().position(|&b| b == b'\n') {
+        while let Some(offset) = frame[start..used].iter().position(|&b| b == b'\n') {
+            let end = start + offset;
+            start = 0;
             state = step(state, event(&frame[..end]));
             match state {
                 State::Camera => update(Progress::Camera),
