@@ -33,4 +33,6 @@ The scan message is off by default. Use one of these options.
 - NixOS — `services.pam_faced.pam.text = "Looking for your face...";`
 - Linux-PAM — append `[text=Looking for your face...]` to the module arguments.
 
+XScreenSaver 6.15 can block on informational messages. NixOS omits the message for `xscreensaver`. Leave `text` unset for that service on other systems.
+
 Some lockers only show their own indicator. The flake exposes [native settings](lockers.nix) under `lib.lockers`. Pass `args` or `env` to the locker, or merge `hyprlock.config` into your theme. For XSecureLock, enable the dedicated `xsecurelock` PAM service.

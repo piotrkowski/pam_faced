@@ -48,7 +48,7 @@ in {
         order = config.security.pam.services.${name}.rules.auth.unix.order - 1;
         inherit (cfg) control;
         modulePath = "${cfg.package}/lib/security/pam_faced.so";
-        settings.text = lib.mkDefault cfg.pam.text;
+        settings.text = lib.mkDefault (if name == "xscreensaver" then null else cfg.pam.text);
         settings.timeout = cfg.settings.video.timeout;
       };
     });
