@@ -19,7 +19,7 @@
             installPhase = ''
               install -Dm755 target/*/release/faced-test "$out/bin/faced-test"
               install -Dm755 target/*/release/libpam_faced.so "$out/lib/security/pam_faced.so"
-              install -Dm644 assets/scan.gif "$out/share/pam_faced/scan.gif"
+              install -Dm644 -t "$out/share/pam_faced" assets/*.png
             '';
             postFixup = ''
               test -f ${pkgs.systemd}/lib/libnss_systemd.so.2
