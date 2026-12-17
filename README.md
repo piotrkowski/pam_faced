@@ -1,20 +1,24 @@
-<h1 align="center">
+# pam_faced
+
+An experimental Rust PAM module that adds face recognition to Linux screen lockers.
+
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/noctalia-dark.png">
-    <img align="absmiddle" width="42" alt="Noctalia face scan" src="assets/noctalia-light.png">
+    <img align="absmiddle" width="76" alt="Noctalia face scan" src="assets/noctalia-light.png">
   </picture>
-  pam_faced
+  &emsp;&emsp;
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/scan-dark.png">
-    <img align="absmiddle" width="56" alt="Face recognition" src="assets/scan-light.png">
+    <img align="absmiddle" width="102" alt="Face recognition" src="assets/scan-light.png">
   </picture>
-</h1>
+</p>
 
-Experimental Rust face authentication for Linux screen lockers. Requires Linux-PAM and a separately installed `faced` daemon with an enrolled user at `/run/faced/faced.sock`. Keep password recovery available. Cameras can be fooled.
+Install `faced` separately and enroll your face. Keep another way to log in if the camera fails.
 
-Build with `cargo build --release` or `nix build`. Run `faced-test` for live timings. The animations are previews. PAM never renders them.
+## NixOS
 
-Import `nixosModules.default` and select your locker explicitly.
+Import `nixosModules.default` and select your screen locker.
 
 ```nix
 services.pam_faced = {
@@ -25,6 +29,5 @@ services.pam_faced = {
 };
 ```
 
-`required` adds a factor. `sufficient` allows face unlock. Visage's `pam.timeoutSeconds` aliases Howdy's timeout above. Models and enrollment are separate.
-
-`nix flake check` checks the package, NixOS configuration and Lean-generated protocol state machine. Lean covers event ordering, complete frames and the deadline flag. For a live isolated PAM test, run `cargo build && cargo test --test pam live_scan -- --ignored --nocapture`.
+- `required` (default) — You need both a face match and your password.
+- `sufficient` — A face match or your password unlocks the screen.
